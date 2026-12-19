@@ -3,6 +3,10 @@ import type { GenerateRequest, GenerateResponse } from "./schema";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
+// Single overall request deadline coordinated with the backend
+// (4 attempts × 18s ≈ 72s worst case; real-world totals are usually < 60s).
+export const REQUEST_DEADLINE_MS = 60000;
+
 export class ApiError extends Error {
   status: number;
   details?: unknown;
@@ -50,9 +54,7 @@ export async function generateKit(req: GenerateRequest): Promise<GenerateRespons
     method: "POST",
     headers: { "content-type": "application/json; charset=utf-8" },
     body: JSON.stringify(validated.data),
-    // Coordinated with the backend retry budget (3 attempts × 25s worst case;
-    // timeouts return 504 immediately so real-world totals are usually < 30s).
-    signal: AbortSignal.timeout(90000),
+    signal: AbortSignal.timeout(REQUEST_DEADLINE_MS),
   });
 
   const body = await handleResponse(res);

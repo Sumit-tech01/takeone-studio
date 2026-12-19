@@ -3,6 +3,7 @@ import {
   extractJsonBlock,
   extractText,
   parseAIResponse,
+  parseQuotaExhaustion,
   classifyError,
   type GenerateResponse,
 } from "./worker";
@@ -136,8 +137,20 @@ describe("classifyError", () => {
 
   it("classifies rate limit", () => {
     expect(classifyError(new Error("rate limit exceeded")).category).toBe("rate-limit");
-    expect(classifyError(new Error("quota exhausted")).category).toBe("rate-limit");
     expect(classifyError(new Error("HTTP 429")).category).toBe("rate-limit");
+  });
+
+  it("classifies quota exhaustion with retryAfter", () => {
+    const result = classifyError(new Error("4006: you have used up your daily free allocation of 10,000 neurons"));
+    expect(result.category).toBe("quota");
+    expect(result.retryAfter).toBeGreaterThan(0);
+    expect(result.retryAfter).toBeLessThanOrEqual(86400);
+  });
+
+  it("classifies quota exhaustion from 'daily free allocation' phrase", () => {
+    const result = classifyError(new Error("you have used up your daily free allocation"));
+    expect(result.category).toBe("quota");
+    expect(result.retryAfter).toBeDefined();
   });
 
   it("classifies network failure", () => {
@@ -150,5 +163,41 @@ describe("classifyError", () => {
     expect(classifyError(new Error("schema-mismatch")).category).toBe("model");
     expect(classifyError(new Error("no-parseable-json")).category).toBe("model");
     expect(classifyError(new Error("something else")).category).toBe("model");
+  });
+});
+
+// ---------------------------- parseQuotaExhaustion ----------------------------
+
+describe("parseQuotaExhaustion", () => {
+  it("detects error code 4006", () => {
+    const result = parseQuotaExhaustion("4006: you have used up your daily free allocation of 10,000 neurons");
+    expect(result.exhausted).toBe(true);
+    expect(result.retryAfter).toBeGreaterThan(0);
+    expect(result.retryAfter).toBeLessThanOrEqual(86400);
+  });
+
+  it("detects 'daily free allocation' phrase", () => {
+    const result = parseQuotaExhaustion("you have used up your daily free allocation");
+    expect(result.exhausted).toBe(true);
+    expect(result.retryAfter).toBeDefined();
+  });
+
+  it("detects 'neurons' keyword", () => {
+    const result = parseQuotaExhaustion("daily neurons allocation exhausted");
+    expect(result.exhausted).toBe(true);
+  });
+
+  it("returns false for non-quota errors", () => {
+    expect(parseQuotaExhaustion("invalid-json").exhausted).toBe(false);
+    expect(parseQuotaExhaustion("network failure").exhausted).toBe(false);
+    expect(parseQuotaExhaustion("timeout").exhausted).toBe(false);
+  });
+
+  it("retryAfter is seconds until midnight UTC", () => {
+    const result = parseQuotaExhaustion("4006: quota exceeded");
+    const now = new Date();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+    const expected = Math.ceil((tomorrow.getTime() - now.getTime()) / 1000);
+    expect(result.retryAfter).toBe(expected);
   });
 });

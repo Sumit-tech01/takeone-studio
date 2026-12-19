@@ -156,9 +156,12 @@ reset. This is a free-plan constraint, not a code defect.
 ## Known limitations
 
 - **Workers AI free plan neuron allocation:** 10,000 neurons/day shared across
-  the account. Once exhausted (as happened during testing), all
-  `/api/generate` requests return a sanitized 500 error until the daily UTC
-  reset. This is the binding constraint on the free plan — not a code defect.
+  the account. Once exhausted, all `/api/generate` requests return HTTP 429
+  with a friendly message and a `retryAfter` value (seconds until the next
+  midnight UTC daily reset). The UI displays a friendly quota-exhaustion
+  message instead of a generic generation error, and no unnecessary retries
+  are attempted. This is the binding constraint on the free plan — not a
+  code defect.
 - **No authentication:** by design (per assignment constraints).
 - **History is client-side only:** persisted in `localStorage`; cleared if
   browser data is cleared.

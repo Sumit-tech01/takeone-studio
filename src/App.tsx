@@ -65,11 +65,27 @@ export default function App() {
       });
     } catch (err: any) {
       const fieldMsg = err?.details?.topic?.[0] || err?.details?.releaseType?.[0];
-      setError(fieldMsg || err?.message || "Unable to generate content. Please try again.");
-      addToast({
-        title: "Generation failed",
-        description: err?.message || "Please try again later.",
-      });
+      // Quota exhaustion (HTTP 429) is a terminal, account-level condition —
+      // show a friendly, specific message instead of a generic generation error.
+      if (err?.status === 429) {
+        const retryAfter = err?.retryAfter;
+        const minutes = retryAfter ? Math.ceil(retryAfter / 60) : null;
+        setError(
+          minutes !== null
+            ? `The daily AI generation allowance has been used up. Please try again in about ${minutes} minute${minutes === 1 ? "" : "s"} (after midnight UTC).`
+            : "The daily AI generation allowance has been used up. Please try again after midnight UTC.",
+        );
+        addToast({
+          title: "Daily allowance used up",
+          description: "Please try again after midnight UTC.",
+        });
+      } else {
+        setError(fieldMsg || err?.message || "Unable to generate content. Please try again.");
+        addToast({
+          title: "Generation failed",
+          description: err?.message || "Please try again later.",
+        });
+      }
     } finally {
       setLoading(false);
     }

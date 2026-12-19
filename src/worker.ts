@@ -9,10 +9,30 @@ import type { GenerateRequest, GenerateResponse } from "./lib/schema";
 const PRIMARY_MODEL = "@cf/zai-org/glm-4.7-flash";
 const FALLBACK_MODEL = "@cf/mistral/mistral-7b-instruct-v0.1";
 
-// Per-attempt server timeout. The primary model is sometimes slow (~15-25s).
-// A timeout does NOT burn further attempts — the next attempt may complete.
-// The worst case (3 attempts × 25s) stays within the frontend timeout.
-const PER_ATTEMPT_TIMEOUT_MS = 25000;
+// Per-attempt server timeout. Four attempts must fit within the frontend's
+// REQUEST_DEADLINE_MS (60s). A timeout does NOT burn further attempts — the
+// next attempt may complete.
+const PER_ATTEMPT_TIMEOUT_MS = 18000;
+
+// Cloudflare Workers AI free-plan daily allocation resets at midnight UTC.
+function secondsUntilMidnightUtc(): number {
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  return Math.max(1, Math.ceil((tomorrow.getTime() - now.getTime()) / 1000));
+}
+
+// Workers AI free-plan quota exhaustion error code: 4006.
+// Returns seconds until next daily reset, or undefined if not a quota error.
+function parseQuotaExhaustion(message: string): { exhausted: boolean; retryAfter?: number } {
+  const lower = message.toLowerCase();
+  const isQuota =
+    lower.includes("4006") ||
+    lower.includes("daily free allocation") ||
+    lower.includes("neurons") ||
+    lower.includes("used up your daily");
+  if (!isQuota) return { exhausted: false };
+  return { exhausted: true, retryAfter: secondsUntilMidnightUtc() };
+}
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
 const RATE_LIMIT_MAX = 12; // requests per window per IP
@@ -250,12 +270,22 @@ function corsHeaders(): Record<string, string> {
   };
 }
 
-function classifyError(err: any): { category: "timeout" | "rate-limit" | "network" | "model"; message: string } {
+function classifyError(err: any): {
+  category: "timeout" | "rate-limit" | "quota" | "network" | "model";
+  message: string;
+  retryAfter?: number;
+} {
   const message = err?.message || String(err);
   const lower = message.toLowerCase();
-  if (lower.includes("abort") || lower.includes("timeout")) return { category: "timeout", message };
-  if (lower.includes("rate limit") || lower.includes("quota") || lower.includes("429")) return { category: "rate-limit", message };
-  if (lower.includes("network") || lower.includes("fetch")) return { category: "network", message };
+  if (lower.includes("abort") || lower.includes("timeout"))
+    return { category: "timeout", message };
+  if (lower.includes("rate limit") || lower.includes("429"))
+    return { category: "rate-limit", message };
+  const quota = parseQuotaExhaustion(message);
+  if (quota.exhausted)
+    return { category: "quota", message, retryAfter: quota.retryAfter };
+  if (lower.includes("network") || lower.includes("fetch"))
+    return { category: "network", message };
   return { category: "model", message };
 }
 
@@ -266,6 +296,7 @@ export {
   extractJsonBlock,
   extractText,
   parseAIResponse,
+  parseQuotaExhaustion,
   classifyError,
   runModel,
   type GenerateResponse,
@@ -329,10 +360,13 @@ export default {
       const topicHash = String(parsed.data.topic).length; // sanitized: length only, never content
       let lastErr = "";
       let lastCategory = "model";
+      let lastRetryAfter: number | undefined;
 
       // Strategy: try the primary model twice (full, then concise), then the
       // fallback model twice. Malformed/truncated JSON fails fast, so retries are
       // cheap; a timeout does not burn the budget — the next attempt may complete.
+      // Quota exhaustion is terminal: we never retry when the daily allocation is
+      // used up, and we return HTTP 429 with the next daily reset time.
       const attempts: Array<{ model: string; concise: boolean }> = [
         { model: PRIMARY_MODEL, concise: false },
         { model: PRIMARY_MODEL, concise: true },
@@ -348,16 +382,34 @@ export default {
           lastErr = err?.message || String(err);
           const classified = classifyError(lastErr);
           lastCategory = classified.category;
+          lastRetryAfter = classified.retryAfter;
           logDiagnostic("generate.attempt-failed", {
             model: attempt.model,
             concise: attempt.concise,
             category: classified.category,
+            retryAfter: classified.retryAfter,
           });
 
+          // Terminal errors: never retry.
+          if (classified.category === "quota") {
+            return json(
+              {
+                error:
+                  "The daily AI generation allowance has been used up. Please try again after midnight UTC.",
+                retryAfter: classified.retryAfter,
+              },
+              429,
+              corsHeaders(),
+            );
+          }
           // Non-model errors (rate-limit / network) are surfaced immediately —
           // retrying them rarely helps and burns the budget.
           if (classified.category === "rate-limit") {
-            return json({ error: "The AI service is rate-limited. Please try again later." }, 503, corsHeaders());
+            return json(
+              { error: "The AI service is rate-limited. Please try again later.", retryAfter: classified.retryAfter },
+              503,
+              corsHeaders(),
+            );
           }
           if (classified.category === "network") {
             return json({ error: "Network failure reaching the AI service. Please try again." }, 502, corsHeaders());
@@ -368,7 +420,12 @@ export default {
         }
       }
 
-      logDiagnostic("generate.exhausted", { topicLen: topicHash, lastErr: lastErr.slice(0, 120), lastCategory });
+      logDiagnostic("generate.exhausted", {
+        topicLen: topicHash,
+        lastErr: lastErr.slice(0, 120),
+        lastCategory,
+        lastRetryAfter,
+      });
       if (lastCategory === "timeout") {
         return json({ error: "The AI request timed out. Please try again." }, 504, corsHeaders());
       }
