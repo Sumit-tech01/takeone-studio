@@ -1,0 +1,13 @@
+name = "take-one"
+main = "src/worker.ts"
+compatibility_date = "2026-12-19"
+
+[assets]
+directory = "dist"
+public_path = "/"
+
+[ai]
+binding = "AI"
+
+[[environs]]
+# Preview/production deployment targets are configured via `wrangler deploy` flags.

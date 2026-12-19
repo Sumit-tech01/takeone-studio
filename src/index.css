@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --canvas: 247 248 250;
+    --text: 23 25 30;
+    --secondary: 100 116 139;
+    --accent: 212 231 255;
+    --border: 226 232 240;
+
+    --background: 0 0% 100%;
+    --foreground: 23 25 30 / 100%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 23 25 30 / 100%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 23 25 30 / 100%;
+
+    --primary: 212 231 255 / 100%;
+    --primary-foreground: 23 25 30 / 100%;
+
+    --secondary: 230 234 241 / 100%;
+    --secondary-foreground: 23 25 30 / 100%;
+
+    --muted: 230 234 241 / 100%;
+    --muted-foreground: 100 116 139 / 100%;
+
+    --accent: 212 231 255 / 100%;
+    --accent-foreground: 23 25 30 / 100%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 226 232 240 / 100%;
+    --input: 226 232 240 / 100%;
+    --ring: 212 231 255 / 100%;
+
+    --radius: 0.5rem;
+
+    --font-heading: "Space Grotesk", system-ui, sans-serif;
+    --font-body: "Manrope", system-ui, sans-serif;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-canvas text-text antialiased;
+    font-family: var(--font-body);
+    color: rgb(var(--text));
+    background-color: rgb(var(--canvas));
+  }
+}
+
+@layer base {
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    color: rgb(var(--text));
+    letter-spacing: -0.02em;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  .animate-in {
+    animation: enter 0.2s ease-out;
+  }
+  .fade-in {
+    animation: fadeIn 0.3s ease-out forwards;
+  }
+  .fade-out {
+    animation: fadeOut 0.2s ease-in forwards;
+  }
+  .slide-in-from-top-full {
+    animation: slideInFromTopFull 0.3s ease-out forwards;
+  }
+  .slide-out-to-right-full {
+    animation: slideOutToRightFull 0.2s ease-in forwards;
+  }
+  @keyframes enter {
+    from { opacity: var(--tw-enter-opacity, 1); transform: var(--tw-enter-transform, translate3d(0,0,0)); }
+  }
+  @keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes fadeOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+  @keyframes slideInFromTopFull {
+    from { transform: translate3d(0,-100%,0); opacity: 0; }
+    to { transform: translate3d(0,0,0); opacity: 1; }
+  }
+  @keyframes slideOutToRightFull {
+    from { transform: translate3d(0,0,0); opacity: 1; }
+    to { transform: translate3d(100%,0,0); opacity: 0; }
+  }
+}
