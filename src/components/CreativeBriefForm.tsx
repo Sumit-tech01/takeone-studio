@@ -88,7 +88,7 @@ export function CreativeBriefForm({
       </div>
 
       <div className="space-y-1">
-        <Label>Creative brief</Label>
+        <Label htmlFor="topic">Creative brief</Label>
         <Textarea
           id="topic"
           value={topic}

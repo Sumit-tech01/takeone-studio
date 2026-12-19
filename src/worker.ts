@@ -103,7 +103,7 @@ function parseAIResponse(raw: any): GenerateResponse {
   let parsed: any;
   try {
     parsed = JSON.parse(cleaned);
-  } catch (err) {
+  } catch {
     // Attempt to extract a JSON object substring as a last resort.
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");

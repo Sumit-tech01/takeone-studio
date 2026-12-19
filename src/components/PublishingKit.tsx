@@ -92,10 +92,10 @@ export function PublishingKit({
             {result.titles.map((title, i) => (
               <div
                 key={i}
-                className="flex items-center gap-2 rounded-lg border border-border bg-white px-3 py-2.5"
+                className="flex items-center gap-2 overflow-hidden rounded-lg border border-border bg-white px-3 py-2.5"
               >
                 <span className="w-5 text-xs text-secondary text-right">{i + 1}.</span>
-                <span className="flex-1 text-sm text-text truncate" title={title}>{title}</span>
+                <span className="min-w-0 flex-1 text-sm text-text truncate" title={title}>{title}</span>
                 <span className="w-10 text-xs font-mono text-secondary">{title.length}</span>
                 <button
                   onClick={() => onCopyTitle(title)}

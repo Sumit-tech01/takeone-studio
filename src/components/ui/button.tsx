@@ -12,7 +12,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "default", size = "default", asChild = false, icon, ...props }, ref) => {
+  ({ className, variant = "default", size = "default", asChild = false, icon, children, ...props }, ref) => {
     const Comp = asChild ? Slot : "button";
     const variants = {
       default: "bg-text text-white shadow-sm hover:bg-secondary/80",
@@ -40,7 +40,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         {...props}
       >
         {icon && <span className="mr-2 h-4 w-4 shrink-0">{icon}</span>}
-        {props.children}
+        {children}
       </Comp>
     );
   },

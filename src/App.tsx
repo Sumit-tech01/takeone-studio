@@ -3,7 +3,6 @@
 import * as React from "react";
 import { useToast } from "@/components/ui/use-toast";
 import { Toaster } from "@/components/ui/toaster";
-import { ToastProvider } from "@/components/ui/toast";
 import { CreativeBriefForm } from "@/components/CreativeBriefForm";
 import { PublishingKit } from "@/components/PublishingKit";
 import { HistoryPanel } from "@/components/HistoryPanel";
@@ -30,11 +29,7 @@ export default function App() {
   const [editingDescription, setEditingDescription] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [history, setHistory] = React.useState<HistoryItem[]>([]);
-
-  React.useEffect(() => {
-    setHistory(loadHistory());
-  }, []);
+  const [history, setHistory] = React.useState<HistoryItem[]>(() => loadHistory());
 
   const handleChange = (field: keyof GenerateRequest, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -69,7 +64,8 @@ export default function App() {
         description: "Titles, description, and hashtags are ready.",
       });
     } catch (err: any) {
-      setError(err?.message || "Unable to generate content. Please try again.");
+      const fieldMsg = err?.details?.topic?.[0] || err?.details?.releaseType?.[0];
+      setError(fieldMsg || err?.message || "Unable to generate content. Please try again.");
       addToast({
         title: "Generation failed",
         description: err?.message || "Please try again later.",
@@ -85,23 +81,20 @@ export default function App() {
   };
 
   const handleCopyTitle = (title: string) => {
-    copyToClipboard(title).then(() => {
-      addToast({ title: "Title copied", description: `"${title}" copied to clipboard.` });
-    });
+    addToast({ title: "Title copied", description: `"${title}" copied to clipboard.` });
+    copyToClipboard(title).catch(() => {});
   };
 
   const handleCopyDescription = () => {
     if (!result) return;
-    copyToClipboard(editingDescription ?? result.description).then(() => {
-      addToast({ title: "Description copied" });
-    });
+    addToast({ title: "Description copied" });
+    copyToClipboard(editingDescription ?? result.description).catch(() => {});
   };
 
   const handleCopyHashtags = () => {
     if (!result) return;
-    copyToClipboard(result.hashtags.join(" ")).then(() => {
-      addToast({ title: "Hashtags copied" });
-    });
+    addToast({ title: "Hashtags copied" });
+    copyToClipboard(result.hashtags.join(" ")).catch(() => {});
   };
 
   const handleCopyKit = () => {
@@ -118,9 +111,8 @@ export default function App() {
       "HASHTAGS",
       result.hashtags.join(" "),
     ].join("\n");
-    copyToClipboard(kit).then(() => {
-      addToast({ title: "Complete kit copied" });
-    });
+    addToast({ title: "Complete kit copied" });
+    copyToClipboard(kit).catch(() => {});
   };
 
   const handleExport = () => {
@@ -160,7 +152,7 @@ export default function App() {
   };
 
   return (
-    <ToastProvider>
+    <>
       <Toaster />
       <div className="min-h-screen bg-canvas">
         <header className="border-b border-border bg-white/60 backdrop-blur sticky top-0 z-20">
@@ -178,13 +170,11 @@ export default function App() {
         </header>
 
         <main className="max-w-6xl mx-auto px-6 py-8">
-          {/* Toast list rendered by Toaster; keep provider above */}
-
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-            {/* Left: Creative brief */}
             <section
               className={cn(
-                "lg:col-span-5 flex flex-col h-[calc(100svh-160px)]",
+                "lg:col-span-5 flex flex-col",
+                "lg:min-h-[calc(100svh-160px)]",
                 "border border-border rounded-xl bg-white p-6 shadow-sm",
               )}
             >
@@ -210,7 +200,6 @@ export default function App() {
               />
             </section>
 
-            {/* Right: Publishing kit */}
             <section className="lg:col-span-7 flex flex-col gap-6">
               <PublishingKit
                 result={result}
@@ -228,6 +217,6 @@ export default function App() {
           </div>
         </main>
       </div>
-    </ToastProvider>
+    </>
   );
 }

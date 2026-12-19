@@ -5,10 +5,10 @@ import { useToast } from "@/components/ui/use-toast";
 import { Toast as ToastPrim, ToastViewport } from "@/components/ui/toast";
 
 export function Toaster() {
-  const { state } = useToast();
+  const { toasts } = useToast();
   return (
     <>
-      {state.toasts.map(({ id, title, description, action, ...restProps }) => (
+      {toasts.map(({ id, title, description, action, ...restProps }) => (
         <ToastPrim key={id} {...restProps}>
           {title && <ToastPrimTitle>{title}</ToastPrimTitle>}
           {description && <ToastPrimDescription>{description}</ToastPrimDescription>}

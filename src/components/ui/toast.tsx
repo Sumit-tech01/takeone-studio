@@ -4,18 +4,13 @@ import * as React from "react";
 import * as ToastPrimitives from "@radix-ui/react-toast";
 import { cn } from "@/lib/utils";
 
-const ToastProvider = ToastPrimitives.Provider;
-
 const ToastViewport = React.forwardRef<
   React.ElementRef<typeof ToastPrimitives.Viewport>,
   React.ComponentPropsWithoutRef<typeof ToastPrimitives.Viewport>
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Viewport
     ref={ref}
-    className={cn(
-      "fixed top-0 z-50 p-8",
-      className,
-    )}
+    className={cn("fixed top-0 z-50 p-4 sm:p-0", className)}
     {...props}
   />
 ));
@@ -29,7 +24,7 @@ const Toast = React.forwardRef<
     ref={ref}
     className={cn(
       "group/[data-state=open]:animate-in group/[data-state=closed]:animate-out group/[data-state=closed]:fade-out group/[data-state=open]:fade-in group/[data-state=closed]:slide-out-to-right-full group/[data-state=open]:slide-in-from-top-full",
-      "fixed top-0 z-50 m-4 flex w-[420px] flex-col gap-1 p-4 text-text shadow-lg border border-border bg-white rounded-lg",
+      "fixed left-1/2 -translate-x-1/2 top-4 sm:top-8 z-50 w-full max-w-[420px] flex flex-col gap-1 p-4 text-text shadow-lg border border-border bg-white rounded-lg",
       className,
     )}
     {...props}
@@ -78,7 +73,6 @@ const ToastDescription = React.forwardRef<
 ToastDescription.displayName = ToastPrimitives.Description.displayName;
 
 export {
-  ToastProvider,
   ToastViewport,
   Toast,
   ToastAction,
