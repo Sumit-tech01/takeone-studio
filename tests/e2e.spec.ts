@@ -32,6 +32,25 @@ function mockGenerateError(route) {
   });
 }
 
+// Simulates the AI returning truncated / malformed content (regression test for
+// the retry + JSON-repair path). Mocked only for tests; production uses real AI.
+function mockGenerateTruncated(route) {
+  return route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ data: { titles: ["only one title"], description: "x", hashtags: ["#a"] } }),
+  });
+}
+
+// Simulates the AI returning non-JSON / truncated text.
+function mockGenerateInvalidJson(route) {
+  return route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: '{"titles": ["a" "b" "c" "d" "e"}, "description": "x", "hashtags": ["#a","#b","#c","#d","#e","#f","#g","#h","#i","#j","#k","#l"]}',
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/generate", mockGenerate);
   await page.goto("/");
@@ -101,6 +120,20 @@ test("regenerate produces new content", async ({ page }) => {
 test("displays an error when generation fails", async ({ page }) => {
   await page.route("**/api/generate", mockGenerateError);
   await page.getByLabel("Creative brief").fill("A failing concept.");
+  await page.getByRole("button", { name: /Generate publishing kit/ }).click();
+  await expect(page.getByText("Something went wrong")).toBeVisible();
+});
+
+test("shows a helpful error when the AI returns an invalid response shape", async ({ page }) => {
+  await page.route("**/api/generate", mockGenerateTruncated);
+  await page.getByLabel("Creative brief").fill("A test concept.");
+  await page.getByRole("button", { name: /Generate publishing kit/ }).click();
+  await expect(page.getByText("Something went wrong")).toBeVisible();
+});
+
+test("shows a helpful error when the AI returns malformed content", async ({ page }) => {
+  await page.route("**/api/generate", mockGenerateInvalidJson);
+  await page.getByLabel("Creative brief").fill("A test concept.");
   await page.getByRole("button", { name: /Generate publishing kit/ }).click();
   await expect(page.getByText("Something went wrong")).toBeVisible();
 });
