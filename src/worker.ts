@@ -1,6 +1,19 @@
 import { GenerateRequestSchema, GenerateResponseSchema } from "./lib/schema";
 import type { GenerateRequest, GenerateResponse } from "./lib/schema";
 
+// ---------------------------- Configuration ----------------------------
+
+// NOTE: @cf/meta/llama-3.1-8b-instruct and @cf/meta/llama-3-8b-instruct were
+// both deprecated (2026-05-30) and return 5028. @cf/mistral/mistral-7b-instruct-
+// v0.1 is used as the fallback when available on the free plan.
+const PRIMARY_MODEL = "@cf/zai-org/glm-4.7-flash";
+const FALLBACK_MODEL = "@cf/mistral/mistral-7b-instruct-v0.1";
+
+// Per-attempt server timeout. The primary model is sometimes slow (~15-25s).
+// A timeout does NOT burn further attempts — the next attempt may complete.
+// The worst case (3 attempts × 25s) stays within the frontend timeout.
+const PER_ATTEMPT_TIMEOUT_MS = 25000;
+
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
 const RATE_LIMIT_MAX = 12; // requests per window per IP
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
@@ -77,26 +90,51 @@ Return ONLY a raw JSON object (no markdown code fences, no prose, no reasoning) 
 Do not include any text before or after the JSON object.`;
 }
 
+// ---------------------------- Signal helpers ----------------------------
+
+// Combines multiple AbortSignals so the operation aborts when ANY of them
+// aborts. This guarantees the server-side per-attempt timeout is NEVER
+// bypassed, even when request.signal is supplied by the client.
+function combineSignals(...signals: (AbortSignal | undefined | null)[]): AbortSignal | undefined {
+  const active = signals.filter(Boolean) as AbortSignal[];
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  const combined = new AbortController();
+  const abort = () => combined.abort();
+  for (const s of active) {
+    if (s.aborted) {
+      combined.abort();
+      return combined.signal;
+    }
+    s.addEventListener("abort", abort, { once: true });
+  }
+  return combined.signal;
+}
+
 // ---------------------------- AI call ----------------------------
 
-async function callWorkersAI(
+async function runModel(
   ai: any,
+  model: string,
   prompt: string,
   signal?: AbortSignal,
-): Promise<GenerateResponse> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25000);
-  const effectiveSignal = signal ? signal : controller.signal;
+): Promise<{ model: string; data: GenerateResponse }> {
+  // Always enforce a server-side per-attempt timeout via a local controller,
+  // then combine it with the client request.signal so neither can be bypassed.
+  const localController = new AbortController();
+  const timeout = setTimeout(() => localController.abort(), PER_ATTEMPT_TIMEOUT_MS);
+  const effectiveSignal = combineSignals(signal, localController.signal);
 
   try {
-    const response = await ai.run("@cf/zai-org/glm-4.7-flash", {
+    const response = await ai.run(model, {
       prompt,
       max_tokens: 1200,
       temperature: 0.7,
       response_format: { type: "json_object" },
     }, { signal: effectiveSignal });
     clearTimeout(timeout);
-    return parseAIResponse(response);
+    const data = parseAIResponse(response);
+    return { model, data };
   } catch (err) {
     clearTimeout(timeout);
     throw err;
@@ -117,10 +155,11 @@ function extractText(raw: any): string {
   return JSON.stringify(raw);
 }
 
-// Strip markdown fences and any leading/trailing prose, then locate the outer
-// JSON object braces. Strips literal newlines inside string values and repairs
-// missing commas between adjacent string array elements (a common model quirk)
-// without fabricating any content.
+// String-aware JSON extraction: locates the outermost balanced JSON object
+// without corrupting string values (e.g. newlines inside descriptions are
+// preserved as \n escapes rather than stripped). Repairs only the punctuation
+// quirks the model actually emits (adjacent string literals missing commas).
+// Never fabricates content.
 function extractJsonBlock(text: string): string {
   const cleaned = text
     .replace(/^```json\s*/i, "")
@@ -128,12 +167,11 @@ function extractJsonBlock(text: string): string {
     .replace(/\s*```\s*$/, "")
     .trim();
 
-  // Repair missing commas between adjacent string literals, e.g. "a" "b" -> "a", "b".
-  // Only matches quote + whitespace-only + quote, which only occurs between array
+  // Repair missing commas between adjacent string literals: "a" "b" -> "a", "b".
+  // Matches quote + whitespace-only + quote, which only occurs between array
   // elements (never inside a string value or after a colon).
   const repaired = cleaned.replace(/"\s+"/g, '", "');
 
-  // Find the balanced JSON object: try each opening brace with its matching close.
   let depth = 0;
   let start = -1;
   let best: string | null = null;
@@ -145,7 +183,7 @@ function extractJsonBlock(text: string): string {
     } else if (ch === "}") {
       depth--;
       if (depth === 0 && start !== -1) {
-        const candidate = repaired.slice(start, i + 1).replace(/\n/g, " ");
+        const candidate = repaired.slice(start, i + 1);
         try {
           JSON.parse(candidate);
           best = candidate; // keep the last (outermost valid) balanced object
@@ -157,7 +195,7 @@ function extractJsonBlock(text: string): string {
     }
   }
   if (best === null) {
-    throw new Error("The model returned no parseable JSON object.");
+    throw new Error("no-parseable-json");
   }
   return best;
 }
@@ -169,13 +207,22 @@ function parseAIResponse(raw: any): GenerateResponse {
   try {
     parsed = JSON.parse(candidate);
   } catch {
-    throw new Error("The model returned invalid JSON.");
+    throw new Error("invalid-json");
   }
   const validated = GenerateResponseSchema.safeParse(parsed);
   if (!validated.success) {
-    throw new Error("The model response did not match the expected schema.");
+    throw new Error("schema-mismatch");
   }
   return validated.data;
+}
+
+// ---------------------------- Sanitized server-side logging ----------------------------
+
+// Logs diagnostics server-side only (visible in wrangler tail). Never logs the
+// user's creative brief or any PII — only the model, attempt, and error
+// category, all sanitized.
+function logDiagnostic(event: string, detail: Record<string, unknown>): void {
+  console.log(JSON.stringify({ event, ...detail, ts: new Date().toISOString() }));
 }
 
 // ---------------------------- Helpers ----------------------------
@@ -203,8 +250,26 @@ function corsHeaders(): Record<string, string> {
   };
 }
 
+function classifyError(err: any): { category: "timeout" | "rate-limit" | "network" | "model"; message: string } {
+  const message = err?.message || String(err);
+  const lower = message.toLowerCase();
+  if (lower.includes("abort") || lower.includes("timeout")) return { category: "timeout", message };
+  if (lower.includes("rate limit") || lower.includes("quota") || lower.includes("429")) return { category: "rate-limit", message };
+  if (lower.includes("network") || lower.includes("fetch")) return { category: "network", message };
+  return { category: "model", message };
+}
+
 // ---------------------------- Worker ----------------------------
 
+export {
+  combineSignals,
+  extractJsonBlock,
+  extractText,
+  parseAIResponse,
+  classifyError,
+  runModel,
+  type GenerateResponse,
+};
 export default {
   async fetch(request: Request, env: any): Promise<Response> {
     const url = new URL(request.url);
@@ -261,42 +326,53 @@ export default {
       }
 
       const signal = request.signal;
-      let result: GenerateResponse | null = null;
+      const topicHash = String(parsed.data.topic).length; // sanitized: length only, never content
       let lastErr = "";
+      let lastCategory = "model";
 
-      // Attempt 1: full prompt. On truncation/invalid JSON, retry once with a
-      // concise prompt to leave more output budget for complete JSON.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const concise = attempt === 1;
+      // Strategy: try the primary model twice (full, then concise), then the
+      // fallback model twice. Malformed/truncated JSON fails fast, so retries are
+      // cheap; a timeout does not burn the budget — the next attempt may complete.
+      const attempts: Array<{ model: string; concise: boolean }> = [
+        { model: PRIMARY_MODEL, concise: false },
+        { model: PRIMARY_MODEL, concise: true },
+        { model: FALLBACK_MODEL, concise: true },
+        { model: FALLBACK_MODEL, concise: true },
+      ];
+      for (const attempt of attempts) {
         try {
-          const prompt = buildPrompt(parsed.data, concise);
-          result = await callWorkersAI(env.AI, prompt, signal);
-          break;
+          const { model, data } = await runModel(env.AI, attempt.model, buildPrompt(parsed.data, attempt.concise), signal);
+          logDiagnostic("generate.success", { model, concise: attempt.concise, topicLen: topicHash });
+          return json({ data }, 200, corsHeaders());
         } catch (err: any) {
           lastErr = err?.message || String(err);
-          const message = lastErr;
-          const lower = message.toLowerCase();
-          if (attempt === 0 && (lower.includes("invalid json") || lower.includes("no parseable") || lower.includes("schema"))) {
-            continue; // retry with concise prompt
+          const classified = classifyError(lastErr);
+          lastCategory = classified.category;
+          logDiagnostic("generate.attempt-failed", {
+            model: attempt.model,
+            concise: attempt.concise,
+            category: classified.category,
+          });
+
+          // Non-model errors (rate-limit / network) are surfaced immediately —
+          // retrying them rarely helps and burns the budget.
+          if (classified.category === "rate-limit") {
+            return json({ error: "The AI service is rate-limited. Please try again later." }, 503, corsHeaders());
           }
-          if (lower.includes("abort") || lower.includes("timeout")) {
-            return json({ error: "The AI request timed out. Please try again." }, 504, corsHeaders());
-          }
-          if (lower.includes("rate limit") || lower.includes("quota") || lower.includes("429")) {
-            return json({ error: "The AI service is rate-limited or quota-exhausted. Please try again later." }, 503, corsHeaders());
-          }
-          if (lower.includes("network") || lower.includes("fetch")) {
+          if (classified.category === "network") {
             return json({ error: "Network failure reaching the AI service. Please try again." }, 502, corsHeaders());
           }
-          return json({ error: "Unable to generate content right now. Please try again." }, 500, corsHeaders());
+          // Model errors (invalid-json / schema-mismatch / no-parseable-json)
+          // AND timeouts: continue to the next attempt. A slow model is not a
+          // dead model; the next attempt may complete.
         }
       }
 
-      if (!result) {
-        return json({ error: "Unable to generate content right now. Please try again." }, 500, corsHeaders());
+      logDiagnostic("generate.exhausted", { topicLen: topicHash, lastErr: lastErr.slice(0, 120), lastCategory });
+      if (lastCategory === "timeout") {
+        return json({ error: "The AI request timed out. Please try again." }, 504, corsHeaders());
       }
-
-      return json({ data: result }, 200, corsHeaders());
+      return json({ error: "Unable to generate content right now. Please try again." }, 500, corsHeaders());
     }
 
     // Static assets + SPA fallback

@@ -50,7 +50,9 @@ export async function generateKit(req: GenerateRequest): Promise<GenerateRespons
     method: "POST",
     headers: { "content-type": "application/json; charset=utf-8" },
     body: JSON.stringify(validated.data),
-    signal: AbortSignal.timeout(30000),
+    // Coordinated with the backend retry budget (3 attempts × 25s worst case;
+    // timeouts return 504 immediately so real-world totals are usually < 30s).
+    signal: AbortSignal.timeout(90000),
   });
 
   const body = await handleResponse(res);

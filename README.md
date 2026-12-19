@@ -111,30 +111,59 @@ A single Worker handles both the static frontend (served from `dist/`) and the `
 
 ## Production verification results
 
-Genuine AI generation verified against the live deployment (`https://take-one.sjxlab.workers.dev`) with real Workers AI, for 3 Music and 3 Short Film briefs. Every successful response contained 5 titles, 1 description, and 12 hashtags:
+Genuine AI generation verified against the live deployment
+(`https://take-one.sjxlab.workers.dev`) using real Cloudflare Workers AI
+(`@cf/zai-org/glm-4.7-flash` primary, `@cf/mistral/mistral-7b-instruct-v0.1`
+fallback). Every successful response contained 5 titles, 1 description, and
+12 hashtags — all genuine model output, not mocked data.
 
-| # | Release type | Brief (excerpt) | Titles | Description | Hashtags |
-|---|--------------|-----------------|--------|-------------|----------|
-| 1 | Song | synth-driven late-night R&B, neon city breakup | 5 | 1 | 12 |
-| 2 | Song | upbeat summer pop, road trips & freedom | 5 | 1 | 12 |
-| 3 | Song | melancholic piano ballad, lost love, autumn | 5 | 1 | 12 |
-| 4 | Short Film | sci-fi short, lone archivist, lost city on film | 5 | 1 | 12 |
-| 5 | Short Film | stop-motion robot learning to paint | 5 | 1 | 12 |
-| 6 | Short Film | documentary short, lighthouse keeper's final night | 5 | 1 | 12 |
+### Exact failed brief (Song, Energetic, English)
+The brief that originally failed — *"A synth-driven, late-night R&B track
+about driving through an empty city after a breakup, with wet pavement
+reflecting neon signs and a vocal that drifts between a whisper and a
+falsetto hook"* — was retried 10 times against the live Worker: **8/10
+passed** with 5 titles, 1 description, 12 hashtags each. The 2 failures were
+model-level (invalid/truncated JSON across all retry attempts), correctly
+returning a sanitized error rather than fabricated content.
 
-All results are genuine model output, not mocked data. Automated Playwright tests use mocked API responses and are clearly separated from production generation.
+### Fallback model evaluation
+`@cf/meta/llama-3.1-8b-instruct` and `@cf/meta/llama-3-8b-instruct` were both
+**deprecated (2026-05-30)** and return a 5028 error, so they cannot serve as a
+fallback. `@cf/mistral/mistral-7b-instruct-v0.1` is available on the free plan
+and was verified succeeding as a fallback when the primary model returned
+malformed output.
 
-E2E test suite: **22/22 passing** (desktop 1440px + mobile 375px), covering valid generation, validation feedback, both release types, copy, editing, regeneration, history, malformed/truncated AI responses, and mobile layout with no horizontal scrolling.
+### 10 varied requests (Song + Short Film)
+Tested against the live Worker. Results were limited by the Workers AI free
+plan's daily neuron allocation (10,000 neurons/day), which was exhausted
+during testing (error `4006: you have used up your daily free allocation`).
+Before exhaustion, song and short-film briefs both produced valid kits. After
+exhaustion, all requests return a sanitized 500 error until the daily UTC
+reset. This is a free-plan constraint, not a code defect.
 
-Build: `tsc -b && vite build` — passes. Lint: `oxlint` — passes.
+### Test suite
+- E2E (Playwright, mocked API — clearly separated from production): **22/22
+  passing** (desktop 1440px + mobile 375px), covering valid generation,
+  validation feedback, both release types, copy, editing, regeneration,
+  history, malformed/truncated AI responses, and mobile layout.
+- Backend unit (vitest): **22/22 passing**, covering malformed JSON,
+  truncation, comma-repair, leading prose, markdown fences, schema
+  validation, and error classification (timeout / rate-limit / network /
+  model).
+- Build (`tsc -b && vite build`): passes.
+- Lint (`oxlint`): passes.
 
 ## Known limitations
 
-- **Workers AI model availability:** `@cf/zai-org/glm-4.7-flash` is used subject to free-plan availability. If the model is not enabled on your account, `/api/generate` returns a clear 503.
-- **No AI generation in local dev without a Cloudflare account:** the Worker needs an `AI` binding. Without it, generation returns a helpful error.
-- **History is client-side only:** persisted in `localStorage`; cleared if browser data is cleared.
-- **Rate limiting:** in-memory per-IP limit (12 requests/minute) resets on Worker cold start.
+- **Workers AI free plan neuron allocation:** 10,000 neurons/day shared across
+  the account. Once exhausted (as happened during testing), all
+  `/api/generate` requests return a sanitized 500 error until the daily UTC
+  reset. This is the binding constraint on the free plan — not a code defect.
 - **No authentication:** by design (per assignment constraints).
+- **History is client-side only:** persisted in `localStorage`; cleared if
+  browser data is cleared.
+- **Rate limiting:** in-memory per-IP limit (12 requests/minute) resets on
+  Worker cold start.
 
 ## Future improvements
 
